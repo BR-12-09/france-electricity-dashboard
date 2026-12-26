@@ -1,20 +1,33 @@
+"""Téléchargement facultatif de l'export utilisé pour le projet de 2024."""
+
+import hashlib
+from pathlib import Path
+
 import requests
 
-# Spécifie l'URL du fichier à télécharger
-file_url = "https://www.data.gouv.fr/fr/datasets/r/6a4ba569-740e-43cf-a8fc-63e4ce7fb61b"
+URL = "https://git.esiee.fr/senechav/myproject/-/raw/main/data/raw/raw_data.csv"
+SHA256 = "69365529cb4e0a30d45c4e2a493ccb231630787c3605fb4d3ed6b643409487cd"
+RAW = Path(__file__).resolve().parents[2] / "data" / "raw" / "raw_data.csv"
 
-# Spécifie le chemin où enregistrer le fichier
-output_file_path = "data\\raw\\raw_data.csv"
 
-# Faire une requête HTTP pour télécharger le fichier
-response = requests.get(file_url)
+def download():
+    RAW.parent.mkdir(parents=True, exist_ok=True)
+    partial = RAW.with_suffix(".part")
+    digest = hashlib.sha256()
+    try:
+        with requests.get(URL, stream=True, timeout=(15, 120)) as response:
+            response.raise_for_status()
+            with partial.open("wb") as stream:
+                for block in response.iter_content(chunk_size=1024 * 1024):
+                    digest.update(block)
+                    stream.write(block)
+        if digest.hexdigest() != SHA256:
+            raise ValueError("Le fichier reçu diffère de l’export 2024 attendu.")
+        partial.replace(RAW)
+    finally:
+        partial.unlink(missing_ok=True)
+    print(f"Export enregistré dans {RAW}")
 
-# Vérifie que la requête a réussi (code 200)
-if response.status_code == 200:
-    # Ouvri le fichier en mode écriture binaire pour sauvegarder le contenu
-    with open(output_file_path, 'wb') as file:
-        file.write(response.content)  # Écrit le contenu téléchargé dans le fichier
 
-    print(f"Fichier téléchargé et enregistré à : {output_file_path}")
-else:
-    print(f"Erreur lors du téléchargement du fichier : {response.status_code}")
+if __name__ == "__main__":
+    download()

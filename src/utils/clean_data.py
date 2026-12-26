@@ -1,117 +1,51 @@
-import pandas as pd
+"""Rejoue le nettoyage de 2024 dans data/raw sans modifier le CSV publié."""
+
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 
-# Charger le fichier CSV
-df = pd.read_csv("data\\raw\\raw_data.csv", sep=";")
-#print(df)#527 329 lignes * 25 colonnes
+import pandas as pd
 
-# Trier pour que la dataframe soit plus lisible
-df_tri = df.sort_values(by=["Année", "Code département", "Code commune"])
+RAW_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
+LIAISONS = {"de", "du", "des", "le", "la", "les", "et", "en", "a", "aux", "au", "sur"}
+SIGLES = {"cu", "ca", "cc", "sa", "me", "bt", "hta", "kva"}
 
-# Fonction pour modifier la dataframe sans avoir de problème pour les tirets, mots de liaisons, accents, casses etc..
-def lower_title(s):
 
-    # Liste des mots de liaisons à laisser en minuscules
-    liaison_en_minuscule = ['de', 'du', 'des', 'le', 'la', 'les', 'et', 'en', 'a', 'aux', 'au', 'sur']
-    liaison_apostrophe_en_minuscule = ['d\'', 'l\'']
-    # Liste des EPCI à laisser en majuscules
-    EPCI_en_minuscule = ['cu', 'ca', 'cc', 'sa', 'me','bt','hta','kva']
-    #exceptions = {"d azur": "d'Azur","D AZUR": "d'Azur"}
-
-    # Fonction pour enlever les accents sur les lettres
-    def remove_accents(s):
-        return ''.join(c for c in unicodedata.normalize('NFKD', s) if not unicodedata.combining(c))
-    
-    # Enlever les accents
-    s = remove_accents(s)
-    # Remplacer les tirets par des espaces et mettre tout en minuscules
-    s = s.replace('-', ' ').lower()
-
-    # Séparer le texte en mots
-    mots = s.split()
-    mots_formates = []
-
-    # Gérer le premier mot
-    if mots[0] in liaison_en_minuscule:
-        mots_formates.append(mots[0].capitalize())
-    elif mots[0] in EPCI_en_minuscule:
-        mots_formates.append(mots[0].upper())
-    elif mots[0][0:2] in liaison_apostrophe_en_minuscule:
-            mots[0] = mots[0][0].upper()+mots[0][1]+mots[0][2].upper()+mots[0][3:]#316
-            mots_formates.append(mots[0])
-    else:
-        mots_formates.append(mots[0].capitalize())
-    
-    # Gérer les autres mots
-    for mot in mots[1:]:
-        if mot in liaison_en_minuscule:
-            mots_formates.append(mot)
-        elif mot in EPCI_en_minuscule:
-            mots_formates.append(mot.upper())
-        elif mot[0:2] in liaison_apostrophe_en_minuscule:
-            mot = mot[:2]+mot[2].upper()+mot[3:]
-            mots_formates.append(mot)
-        #elif mot in exceptions:
-        #    mots_formates.append(exceptions[s])
+@lru_cache(maxsize=50_000)
+def lower_title(text):
+    """Conserve les conventions de casse et d'accentuation du projet initial."""
+    normalized = unicodedata.normalize("NFKD", text)
+    words = "".join(c for c in normalized if not unicodedata.combining(c))
+    result = []
+    for i, word in enumerate(words.replace("-", " ").lower().split()):
+        if i and word in LIAISONS:
+            result.append(word)
+        elif word in SIGLES:
+            result.append(word.upper())
+        elif word.startswith(("d'", "l'")):
+            prefix = word[:2] if i else word[:2].capitalize()
+            result.append(prefix + word[2:].capitalize())
         else:
-            mots_formates.append(mot.capitalize())
-    return ' '.join(mots_formates)
+            result.append(word.capitalize())
+    return " ".join(result)
 
-#print(df_tri["Nom département"].unique())
-#print(df_tri["Nom département"].nunique())
 
-# Appliquer la fonction sur la dataframe triée
-df_tri = df_tri.applymap(lambda x: lower_title(x) if isinstance(x, str) else x)
-#df_tri["Nom commune"] = df_tri["Nom commune"].apply(lower_title)
-#df_tri["Nom EPCI"] = df_tri["Nom EPCI"].apply(lower_title)
-#df_tri["Code EPCI"] = df_tri["Code EPCI"].apply(lower_title)
-#df_tri["Type EPCI"] = df_tri["Type EPCI"].apply(lower_title)
-#df_tri["Nom département"] = df_tri["Nom département"].apply(lower_title) # problème d'or et d'armor et d'oise
-#df_tri["Nom région"] = df_tri["Nom région"].apply(lower_title) # problème d'azur
+def clean(raw):
+    counts = [c for c in raw if c.startswith("Nb sites ")]
+    if len(counts) != 6:
+        raise ValueError("Six colonnes de comptage de sites sont attendues.")
+    data = raw.dropna(subset=counts + ["centroid"])
+    data = data.loc[~data["Type EPCI"].str.contains("zz", case=False, na=False)].copy()
+    for col in data.select_dtypes(include=["object", "string"]):
+        data[col] = data[col].map(lower_title, na_action="ignore")
+    data[counts] = data[counts].astype("int64")
+    return data.sort_values(["Année", "Code département", "Code commune"])
 
-#print(df_tri["Nom département"].unique())
-#print(df_tri["Nom département"].nunique())
 
-# Lister les colonnes spécifique à vérifier pour supprimer les lignes avec Na
-colonnes_a_verifier = [
-    'Nb sites Photovoltaïque Enedis',
-    'Nb sites Eolien Enedis',
-    'Nb sites Hydraulique Enedis',
-    'Nb sites Bio Energie Enedis',
-    'Nb sites Cogénération Enedis',
-    'Nb sites Autres filières Enedis',
-    'centroid'
-]
-
-# Créer une copie pour éviter les problèmes lors de la conversion de type plus tard
-df_filtre_all = df_tri.copy()
-
-# Supprimer toutes les lignes avec Na dans les colonnes spécifiées
-for colonne in colonnes_a_verifier:
-    df_filtre_all = df_filtre_all.dropna(subset=[colonne])
-
-# Supprimer toutes les lignes ou il y a ZZ dans Type EPCI
-df_filtre_all = df_filtre_all[~df_filtre_all["Type EPCI"].str.contains('zz', case=False)]
-
-# Supprimer la colonne Geo Shape qui ne nous sert pas
-df_filtre_all = df_filtre_all.drop(columns=["Geo Shape"])
-#print(df_filtre_all)#265 746 lignes * 24 colonnes
-
-# Changer le type pour les colonnes spécifiques au nombre de sites (float64 to int64)
-for colonne in colonnes_a_verifier:
-    if colonne != 'centroid':
-        df_filtre_all[colonne] = df_filtre_all[colonne].astype('int64')
-
-# Checker si il reste des valeurs vides (Na) dans chaque colonnes
-columns_with_nan = df_filtre_all.isna().any()
-#print(columns_with_nan)
-
-# Checker si toutes les colonnes ont le bon type
-columns_type = df_filtre_all.dtypes
-#print(columns_type)
-
-# Spécifie le chemin où enregistrer le fichier
-output_file_path = "data\\cleaned\\cleaned_data.csv"
-# Sauvegarde le fichier CSV filtré
-df_filtre_all.to_csv(output_file_path, index=False)
-print(f"Fichier téléchargé et enregistré à : {output_file_path}")
+if __name__ == "__main__":
+    source = pd.read_csv(RAW_DIR / "raw_data.csv", sep=";", encoding="utf-8-sig",
+                         usecols=lambda col: col != "Geo Shape", dtype={"Code EPCI": str})
+    result = clean(source)
+    target = RAW_DIR / "rebuilt_data.csv"
+    result.to_csv(target, index=False)
+    print(f"{len(source)} lignes en entrée, {len(result)} retenues dans {target}")

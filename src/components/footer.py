@@ -1,10 +1,8 @@
-# Import
-from dash import html, dcc
+from dash import html
 
-# Création du Footer
+
 def Footer():
-    return html.Footer(
-        children=[
-            html.P('© Dashboard créé par : Vladislav SENECHAL & Baptiste RIBEYROL, 2024'),
-        ], style={'textAlign': 'center', 'backgroundColor': '#FFFFFF'}
-    )
+    return html.Footer([
+        html.Span("Vladislav Senechal & Baptiste Ribeyrol"),
+        html.Span("ESIEE Paris  ·  2024"),
+    ])

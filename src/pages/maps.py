@@ -1,144 +1,76 @@
-# Imports
-import pandas as pd
-import plotly.express as px
-from dash import html, dcc, Output, Input, callback
-import folium
 import json
+from bisect import bisect_right
 
-# Lecture du fichier cleaned_data.csv
-df = pd.read_csv("data\\cleaned\\cleaned_data.csv", sep=",")
+import folium
+from dash import Input, Output, callback, dcc, html
 
-# Les années doivent être uniques
-Années = df["Année"].unique()
+from src.data import GEOJSON, SOURCES, YEARS, departments, number
 
-# Créer une liste pour facilement passer de filière en filière
-filières_dict_dropdown = {
-    'Energie produite annuelle Photovoltaïque Enedis (MWh)':'Photovoltaïque',
-    'Energie produite annuelle Eolien Enedis (MWh)':'Éolienne',
-    'Energie produite annuelle Hydraulique Enedis (MWh)':'Hydraulique',
-    'Energie produite annuelle Bio Energie Enedis (MWh)':'Bio énergie',
-    'Energie produite annuelle Cogénération Enedis (MWh)':'Cogénération',
-    'Energie produite annuelle Autres filières Enedis (MWh)':'Autres filières',
-}
-filières_dict_text = {
-    'Energie produite annuelle Photovoltaïque Enedis (MWh)':'photovoltaïque',
-    'Energie produite annuelle Eolien Enedis (MWh)':'éolienne',
-    'Energie produite annuelle Hydraulique Enedis (MWh)':'hydraulique',
-    'Energie produite annuelle Bio Energie Enedis (MWh)':'biologoque',
-    'Energie produite annuelle Cogénération Enedis (MWh)':'cogénération',
-    'Energie produite annuelle Autres filières Enedis (MWh)':'d\'autres filières',
-}
-filière_par_défaut = 'Energie produite annuelle Photovoltaïque Enedis (MWh)'
-année_par_défaut = 2011
+BOUNDARIES = json.loads(GEOJSON.read_text(encoding="utf-8"))
+# Des seuils identiques pour comparer les années et les filières (en MWh).
+THRESHOLDS = [10_000, 50_000, 100_000, 250_000, 500_000]
+COLORS = ["#d9f3eb", "#a4e1d1", "#59c4b8", "#209991", "#126679", "#143450"]
+LEGEND = ["]0, 10[", "[10, 50[", "[50, 100[", "[100, 250[", "[250, 500[", "500 et plus"]
+ZERO, MISSING = "#ffffff", "#d0d5df"
 
-# Création d'une DataFrame résumée par année
-def summarize_data(selected_filière):
-    return df.groupby('Année')[selected_filière].sum().reset_index(name='Energie')
 
-# Initialisation des données par défaut pour l'année par défaut
-data = summarize_data(filière_par_défaut)
+def map_data(year, source):
+    values = departments.loc[year, source].to_dict()
+    features = []
+    # Les géométries restent partagées. Chaque requête crée ses propres propriétés.
+    for feature in BOUNDARIES["features"]:
+        props = feature["properties"].copy()
+        value = values.get(props["code"].zfill(2))
+        if value is None:
+            props.update(color=MISSING, production="Données absentes")
+        else:
+            color = ZERO if value == 0 else COLORS[bisect_right(THRESHOLDS, value)]
+            props.update(color=color, production=f"{number(value, 2)} MWh")
+        features.append({**feature, "properties": props})
+    return {"type": "FeatureCollection", "features": features}
 
-# Création de la map
-coords = (46.603354, 1.888334)
-folium_map = folium.Map(location=coords, tiles='OpenStreetMap', zoom_start=6)
 
-# Créer la carte choroplèthe
-folium.Choropleth(
-    geo_data='src/pages/departements.geojson',
-    name='choropleth',
-    data=data,
-    columns=['Année', 'Energie'],
-    key_on='feature.properties.code',  # Assurez-vous que ce champ correspond
-    fill_color='YlGn',
-    fill_opacity=0.7,
-    line_opacity=0.2,
-    legend_name=f'{filière_par_défaut} (MWh)'
-).add_to(folium_map)
+def legend():
+    items = list(zip(COLORS, LEGEND)) + [(ZERO, "Zéro"), (MISSING, "Données absentes")]
+    return html.Aside([
+        html.H3("Production (GWh)"),
+        *[html.Div([html.I(style={"backgroundColor": color}), label], className="key")
+          for color, label in items],
+        html.P("Survolez un département pour lire sa production en MWh."),
+    ])
 
-# Retourne le layout
-layout = html.Div([
-    html.H1(id="title-map", children=f"Carte de la production d'énergie {filières_dict_text[filière_par_défaut]} en {année_par_défaut} en France chez Enedis", style={'textAlign': 'center'}),
+
+layout = html.Section([
     html.Div([
-        html.Div([
-            html.Div([
-                html.U(html.Label('Année :', style={'textAlign': 'center', 'color': '#000000'})), 
-                html.Br(),
-                dcc.Dropdown(id="année-dropdown-map", options=[{'label': str(y), 'value': y} for y in Années],value=année_par_défaut,clearable=False, style={'textAlign': 'center', 'width': 'auto', 'minWidth': '200px'})
-                ],style={'paddingRight': '100px'}),
-            html.Div([
-                html.U(html.Label('Filière', style={'textAlign': 'center', 'color': '#000000'})),
-                html.Br(),
-                dcc.Dropdown(id="filiere-dropdown-map", options=[{'label': filières_dict_dropdown[y], 'value': y} for y in filières_dict_dropdown.keys()],value=filière_par_défaut,clearable=False, style={'textAlign': 'center', 'width': 'auto', 'minWidth': '200px'})
-                ]),
-        ], style={'display': 'flex', 'flexDirection': 'row', 'alignItems': 'center', 'justifyContent': 'center', 'marginBottom': '10px'}),
-        html.Div([html.Iframe(id='map-iframe', style={'height': '700px', 'width': '95%'})]),
-    ]),
-    html.Br(),
-    html.Div([
-        html.Div([
-            html.U(html.Label('Description :', style={'textAlign': 'center', 'color': '#000000'})),
-            html.Br(),
-            html.Div(id='description1-map', children=f"Cette carte montre la production d'énergie {filières_dict_text[filière_par_défaut]} en {année_par_défaut} en fonction des départements de France chez Enedis.", style={'marginLeft': '10px', 'marginRight': '10px'}),
-            html.Br(),])
-    ], style={'height': '500px', 'marginBottom': '170px'})
+        html.Div([html.H2("Production par département"),
+                  html.P("La même échelle s’applique à toutes les sélections.", className="intro")]),
+        html.Div([html.Label("Année", htmlFor="annee-map"),
+                  dcc.Dropdown(YEARS, YEARS[-1], id="annee-map", clearable=False)], className="short"),
+        html.Div([html.Label("Filière", htmlFor="source-map"),
+                  dcc.Dropdown(SOURCES, SOURCES[0], id="source-map", clearable=False)]),
+    ], className="toolbar"),
+    html.Div([html.Iframe(id="map-iframe", title="Production électrique par département"),
+              legend()], className="split"),
+    html.P("Contours départementaux métropolitains. Les zones grises n’ont aucune observation "
+           "dans l’extrait pour l’année choisie. 1 GWh correspond à 1 000 MWh.",
+           className="note"),
 ])
 
-# Définition du décorateur faisant le lien entre les composants à lire et modifier
-@callback(
-    [Output('title-map', 'children'), Output('map-iframe', 'srcDoc'), Output('description1-map', 'children')],
-    [Input('année-dropdown-map', 'value'), Input('filiere-dropdown-map', 'value')]
-)
-def update_map(selected_year, selected_filière):
-    # Filtrer les données pour l'année sélectionnée et la filière
-    filtered_data = df[df['Année'] == selected_year]
-    
-    # Regrouper par année et sommer pour la filière sélectionnée
-    data = filtered_data.groupby('Code département')[selected_filière].sum().reset_index(name='Energie')
 
-    # Update de la map
-    coords = (46.603354, 1.888334)
-    folium_map = folium.Map(location=coords, tiles='OpenStreetMap', zoom_start=6)
-    
-    folium.Choropleth(
-        geo_data='src/pages/departements.geojson',
-        name='choropleth',
-        data=data,
-        columns=['Code département', 'Energie'],
-        key_on='feature.properties.code',
-        fill_color='YlGn',
-        fill_opacity=0.7,
-        line_opacity=0.2,
-        legend_name=f'{selected_filière} (MWh)'
-    ).add_to(folium_map)
-
-    with open('src/pages/departements.geojson', 'r', encoding='utf-8') as f:
-        geojson_data = json.load(f)
-
-    for feature in geojson_data['features']:
-        dept_code = feature['properties']['code']  # code du département
-        dept_name = feature['properties']['nom']   # nom du département
-
-        dept_code = dept_code.zfill(2)
-
-        # Récupérer la production d'énergie pour ce département
-        energie = data[data['Code département'].astype(str).str.zfill(2) == dept_code]['Energie'].values
-        energie = energie[0] if len(energie) > 0 else 0
-
-
-        # Ajouter un GeoJson pour chaque département avec un Tooltip
-        folium.GeoJson(
-            feature,
-            style_function=lambda x: {
-
-                'weight': 0,
-                'fillOpacity': 0,
-            },
-            tooltip=folium.Tooltip(f"{dept_name}: {energie} MWh", sticky=True)  # Affiche le nom et l'énergie
-        ).add_to(folium_map)
-
-
-    # Update du titre et de la description
-    title = f"Carte de la production d'énergie {filières_dict_text[selected_filière]} en {selected_year} en France chez Enedis"
-    description = f"Cette carte montre la production d'énergie {filières_dict_text[selected_filière]} en {selected_year} en fonction des départements de France chez Enedis."
-
-    return title, folium_map._repr_html_(), description
+@callback(Output("map-iframe", "srcDoc"), Input("annee-map", "value"), Input("source-map", "value"))
+def update_map(year, source):
+    m = folium.Map(tiles=None, zoom_snap=0.1, scroll_wheel_zoom=False)
+    m.default_js = [("leaflet", "/assets/vendor/leaflet/leaflet.js")]
+    m.default_css = [("leaflet_css", "/assets/vendor/leaflet/leaflet.css")]
+    m.get_root().header.add_child(folium.Element(
+        "<style>.leaflet-container{background:#f3f8fa !important}</style>"
+    ))
+    layer = folium.GeoJson(
+        map_data(year, source),
+        style_function=lambda f: dict(fillColor=f["properties"]["color"], fillOpacity=1,
+                                      color="#90a5b4", weight=0.7),
+        highlight_function=lambda f: dict(color="#ec771e", weight=2),
+        tooltip=folium.GeoJsonTooltip(fields=["nom", "production"], labels=False),
+    ).add_to(m)
+    m.fit_bounds(layer.get_bounds(), padding=(10, 10))
+    return m.get_root().render()

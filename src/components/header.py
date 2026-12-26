@@ -1,10 +1,10 @@
-# Import
 from dash import html
 
-# Création du Header
+from src.data import YEARS
+
+
 def Header(title):
-    return html.Header(
-        children=[
-            html.H1(title, style={'textAlign': 'center', 'color': '#000000'}),
-        ]
-    )
+    return html.Header(html.Div([
+        html.Div([html.Div("DONNÉES ENEDIS", className="eyebrow"), html.H1(title)]),
+        html.Div(f"{YEARS[0]} – {YEARS[-1]}", className="period"),
+    ], className="head-inner"))

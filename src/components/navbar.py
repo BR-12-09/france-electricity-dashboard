@@ -1,18 +1,15 @@
-# Imports
-from dash import html, dcc
+from dash import dcc
 
-from src.pages import accueil, graphe1, graphe2, maps, histogramme
+from src.pages import accueil, graphe1, graphe2, histogramme, maps
 
-# Création du Navbar
+
 def Navbar():
-    return html.Nav(
-        children=[
-            dcc.Tabs([
-                dcc.Tab(label='Accueil', children=[accueil.layout]),
-                dcc.Tab(label='Graphique 1', children=[graphe1.layout]),
-                dcc.Tab(label='Graphique 2', children=[graphe2.layout]),
-                dcc.Tab(label='Cartes', children=[maps.layout]),
-                dcc.Tab(label='Histogramme', children=[histogramme.layout])
-            ]),
-        ], style={'textAlign': 'center', 'backgroundColor': '#FFFFFF'}
-    )
+    pages = [
+        ("Accueil", accueil), ("Filières", graphe1), ("Régions", graphe2),
+        ("Départements", maps), ("Distribution", histogramme),
+    ]
+    return dcc.Tabs([
+        dcc.Tab(label=title, children=page.layout, className="nav-item",
+                selected_className="active")
+        for title, page in pages
+    ], mobile_breakpoint=640)
